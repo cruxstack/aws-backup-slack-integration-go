@@ -1,88 +1,83 @@
-# aws-backup-integration-slack-go
+# aws-backup-slack-integration-go
 
-AWS Lambda function that listens to **AWS Backup** events via **Amazon
-EventBridge** and publishes clean, threaded messages to Slack.
+AWS Lambda function that posts AWS Backup failures and changes to a Slack
+channel.
 
 ## Features
 
-* **native eventbridge trigger** – Backup events invoke the function directly
-* **rich slack threads** – each finding opens a thread with severity, region,
-  account and a “view in console” button
-* **config-driven** – all behavior controlled by environment variables
+- Alerts on failed backup, copy and restore jobs
+- Alerts when someone deletes a recovery point by hand
+- Reports changes to backup plans, vaults and Region settings
+- Ignores successful and in-progress jobs
+- Messages show the state, vault, account, resource and status message
+- Needs no AWS permissions beyond writing logs
 
----
+## How it works
 
-## Deployment
+EventBridge invokes the function for each AWS Backup state change event. The
+function posts the event to Slack if it matches the table below, and drops it
+otherwise.
 
-### Prerequisites
+| Event | Posted when |
+| --- | --- |
+| `Backup Job State Change` | state is `FAILED`, `ABORTED` or `EXPIRED` |
+| `Copy Job State Change` | state is `FAILED` |
+| `Restore Job State Change` | status is `FAILED` |
+| `Recovery Point State Change` | state is `DELETED` and `deletedBy` is `MANUAL_DELETE` |
+| `Backup Plan State Change` | always |
+| `Backup Vault State Change` | always |
+| `Region Setting State Change` | always |
 
-* AWS account with AWS Backup enabled in at least one region
-* Slack App with a Bot Token (`chat:write` scope) installed in your workspace
-* Go ≥ 1.24
-* AWS CLI configured for the deployment account
+Any other event type makes the function return an error.
 
-### Steps
+## Usage
 
-```bash
-git clone https://github.com/cruxstack/aws-backup-integration-slack-go.git
-cd aws-backup-integration-slack-go
+1. Create a Slack app from [the manifest](assets/slack/manifest.json), install
+   it to your workspace and copy the bot token (`xoxb-...`).
+2. Build the function:
 
-# build static Linux binary for lambda
-GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -C cmd/lambda -o ../../bootstrap
-
-# package
-zip deployment.zip bootstrap
-```
-
-## Required Environment Variables
-
-| name                  | example                                    | purpose                                                      |
-| --------------------- | ------------------------------------------ | ------------------------------------------------------------ |
-| `APP_SLACK_TOKEN`     | `xoxb-…`                                   | slack bot token (store in secrets manager)                   |
-| `APP_SLACK_CHANNEL`   | `C000XXXXXXX`                              | channel id to post findings                                  |
-| `APP_DEBUG_ENABLED`   | `true`                                     | verbose logging & event dump                                 |
-
-## Create Lambda Function
-
-1. **IAM role**
-   * `AWSLambdaBasicExecutionRole` managed policy
-   * no additional AWS API permissions are required
-2. **Lambda config**
-   * Runtime: `al2023provided.al2023` (provided.al2 also works)
-   * Handler: `bootstrap`
-   * Architecture: `x86_64` or `arm64`
-   * Upload `deployment.zip`
-   * Set environment variables above
-3. **EventBridge rule**
-    ```json
-    {
-      "source": ["aws.backup"],
-      "detail-type": [
-        "Backup Job State Change",
-        "Backup Plan State Change",
-        "Backup Vault State Change",
-        "Copy Job State Change",
-        "Region Setting State Change",
-        "Restore Job State Change"
-      ]
-    }
+   ```sh
+   mkdir -p dist
+   GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -C cmd/lambda -o ../../dist/bootstrap
+   cd dist && zip deployment.zip bootstrap
    ```
-   Target: the Lambda function.
-4. **Slack App**
-   * Add `chat:write` and `chat:write.public`
-   * Custom bot avatar: upload AWS Backup logo in the Slack App *App Icon*
-     section.
 
+3. Create a Lambda function from `dist/deployment.zip` with runtime
+   `provided.al2023`, handler `bootstrap` and architecture `x86_64`, and set
+   the variables below. Its role needs only `AWSLambdaBasicExecutionRole`.
+4. Create an EventBridge rule with this pattern and the function as its target:
 
-## Local Development
+   ```json
+   {
+     "source": ["aws.backup"],
+     "detail-type": [
+       "Backup Job State Change",
+       "Backup Plan State Change",
+       "Backup Vault State Change",
+       "Copy Job State Change",
+       "Recovery Point State Change",
+       "Region Setting State Change",
+       "Restore Job State Change"
+     ]
+   }
+   ```
 
-### Test with Samples
+## Configuration
 
-```bash
-cp .env.example .env # edit the values
-go run -C cmd/sample .
+| Variable | Default | Description |
+| --- | --- | --- |
+| `APP_SLACK_TOKEN` | | Required. Slack bot token. |
+| `APP_SLACK_CHANNEL` | | Required. Slack channel ID. |
+| `APP_DEBUG_ENABLED` | `false` | Log each event. |
+
+## Development
+
+```sh
+go run -C cmd/sample .  # post the events in fixtures/samples.json to Slack
 ```
 
-The sample runner replays `fixtures/samples.json` and posts to Slack exactly as
-the live Lambda would.
+The sample runner reads its settings from `.env`; copy `.env.example` to start.
 
+## License
+
+Apache-2.0. See [LICENSE](LICENSE).
