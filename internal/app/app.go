@@ -1,12 +1,17 @@
 package app
 
 import (
+	"errors"
 	"fmt"
+	"log"
 
 	awsEvent "github.com/aws/aws-lambda-go/events"
 	"github.com/cruxstack/aws-backup-slack-integration-go/internal/events"
 	"github.com/slack-go/slack"
 )
+
+// ErrUnknownEventType is returned by ParseEvent for event types it does not handle.
+var ErrUnknownEventType = errors.New("unknown cloudwatch event type")
 
 // App orchestrates parsing and Slack publishing.
 type App struct {
@@ -40,13 +45,17 @@ func (a *App) ParseEvent(e awsEvent.CloudWatchEvent) (events.StateChangeEvent, e
 	case "Restore Job State Change":
 		return events.NewRestoreJobStateChange(e.Detail)
 	default:
-		return nil, fmt.Errorf("unknown cloudwatch event type: %s", e.DetailType)
+		return nil, fmt.Errorf("%w: %s", ErrUnknownEventType, e.DetailType)
 	}
 }
 
 // Process handles a single CloudWatch event end-to-end.
 func (a *App) Process(evt awsEvent.CloudWatchEvent) error {
 	sce, err := a.ParseEvent(evt)
+	if errors.Is(err, ErrUnknownEventType) {
+		log.Printf("ignoring event: %v", err)
+		return nil
+	}
 	if err != nil || !sce.IsAlertable() {
 		return err
 	}
