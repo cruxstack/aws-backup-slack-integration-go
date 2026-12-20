@@ -28,7 +28,7 @@ otherwise.
 | `Backup Vault State Change` | always |
 | `Region Setting State Change` | always |
 
-Any other event type makes the function return an error.
+The function logs and ignores any other event type.
 
 ## Usage
 
